@@ -1,9 +1,11 @@
 /**
  * dsh-session-delete — Host half.
  *
- * 本机 HTTP 路由（loopback，Cache-Control: no-store；非 GET 要求自定义头
- * `x-dsh-plugin: session-delete` 作最低限度 CSRF 防线——自定义头跨域必触发
- * 预检，而本服务不答 CORS 预检）：
+ * 本机 HTTP 路由（Cache-Control: no-store）。两道准入防线（见 requestRejection）：
+ *   1. DSH 官方的 Host/Origin 围栏 + 浏览器认证（connection.requestRejection，
+ *      挡 DNS rebinding；旧版宿主无此服务时跳过）；
+ *   2. 非 GET 要求自定义头 `x-dsh-plugin: session-delete` 作最低限度 CSRF 防线——
+ *      自定义头跨域必触发预检，而本服务不答 CORS 预检。
  *   GET  /api/session-delete/list           全量会话清单（清理面板数据源）
  *   GET  /api/session-delete/preview?id=    单会话删除预览
  *   POST /api/session-delete/delete         { id, cascade? } 归档 + 移入回收站（默认连带全部子代理子会话）
@@ -520,14 +522,18 @@ export function apply(ctx) {
           const location = ctx.sessionPersistence.locate(header)
           const dir = location && typeof location.path === 'string' ? dirname(location.path) : null
           let key = null
+          // 日志文件 mtime：会话「最近活动」的来源（见 buildRecord 注释）
+          let logMtimeMs = null
           if (dir !== null) {
             const logFile = await locateLogFile(dir, location.path)
             if (logFile !== null) {
               try {
                 const st = await stat(logFile)
                 key = `${st.mtimeMs}:${st.size}`
+                logMtimeMs = st.mtimeMs
               } catch {
                 key = null
+                logMtimeMs = null
               }
             }
           }
@@ -535,7 +541,7 @@ export function apply(ctx) {
           const cached = recordCache.get(id)
           // live 会话不缓存（内存态可能领先于磁盘）；日志 mtime+size 不变即可复用
           const hit = !agent.live && key !== null && cached !== undefined && cached.key === key
-          return { id, header, dir, key, agent, cached, hit }
+          return { id, header, dir, key, logMtimeMs, agent, cached, hit }
         }),
       )
     ).filter((p) => p !== null)
@@ -593,6 +599,13 @@ export function apply(ctx) {
   /**
    * 阶段 3：单个会话记录产出（list/preview/list-stream 共用）。
    * prep（阶段 1）+ titles（阶段 2）已就绪，这里只补体积/mtime 并组装。
+   *
+   * mtimeMs（「最近活动」）取日志文件的 mtime，不取目录 mtime：目录 mtime 只在
+   * 其中新建/删除文件时才变，而日志是原地追加、session.lock 是常驻的 flock
+   * 租约文件（释放时不删）——长期使用的会话其目录 mtime 会一直停在首次打开
+   * 时，按它排序和「30 天未动」过滤会把活跃会话当成陈旧会话（实测 7 个会话里
+   * 4 个的日志已比目录新）。日志的 stat 阶段 1 已做过（缓存键），这里零额外
+   * I/O；找不到日志文件时才回退目录 mtime。
    */
   async function buildRecord(p, archived, titles, lineage) {
     let title
@@ -606,7 +619,7 @@ export function apply(ctx) {
       const text = titles.get(p.id)
       title = typeof text === 'string' ? text : null
       sizeBytes = p.dir ? await dirSize(p.dir) : 0
-      mtimeMs = p.dir ? await dirMtime(p.dir) : 0
+      mtimeMs = typeof p.logMtimeMs === 'number' ? p.logMtimeMs : p.dir ? await dirMtime(p.dir) : 0
       if (p.key !== null) recordCache.set(p.id, { key: p.key, title, sizeBytes, mtimeMs })
       else recordCache.delete(p.id)
     }
@@ -1013,9 +1026,77 @@ export function apply(ctx) {
     return data
   }
 
+  /**
+   * DSH 官方的请求准入（dsh-client-connection 的 requestRejection）：Host 必须是
+   * 回环名、监听器绑定的 IP 字面量或 trustedHosts 之一（DNS rebinding 防线——
+   * 自定义头挡得住跨站表单，挡不住 rebinding：攻击页面对自己域名发请求属于
+   * 同源，可带任意头），拒绝 sec-fetch-site: cross-site，带 Origin 时须与 Host
+   * 同授权，并要求通过 DSH 的浏览器认证。
+   *
+   * 本服务的精确路由在 webServer 的匹配顺序里优先于官方 /api 前缀路由，不经过
+   * 官方桥接，所以这道围栏必须自己调用；它复用 DSH 自己的 trustedHosts 与绑定
+   * 地址，局域网 IP 访问与官方 /api 的放行规则完全一致。旧版 DSH 没有该服务时
+   * 返回 undefined 并告警一次，维持「仅自定义头」的旧行为；检查抛错或返回契约
+   * 之外的值时按拒绝处理——这是删除接口，宁可失败也不放行。
+   *
+   * @returns {number|undefined} 拒绝状态码（401/403），undefined 表示放行
+   */
+  let admissionFallbackWarned = false
+
+  /** 准入检查失败：细节只进宿主日志，客户端只拿到统一的 500。 */
+  function admissionFailed(error) {
+    try {
+      ctx.logger?.warn?.('[session-delete] 请求准入检查失败，已拒绝该请求', error)
+    } catch {
+      /* 日志失败不改变「拒绝」的结论 */
+    }
+    return httpError(500, 'ADMISSION_FAILED', '请求来源校验失败，请查看宿主日志或重启 DSH 后重试')
+  }
+
+  function requestRejection(req) {
+    // Context.get 对未提供的服务返回 undefined（不抛错）；真抛错属于异常，按拒绝处理
+    let connection
+    try {
+      connection = ctx.get('connection')
+    } catch (error) {
+      throw admissionFailed(error)
+    }
+    if (typeof connection?.requestRejection !== 'function') {
+      // 旧版 DSH：没有官方准入服务，维持「仅自定义头」的旧行为；只提示一次，
+      // 免得每个请求都刷一条日志。日志自身的失败不能影响放行。
+      if (!admissionFallbackWarned) {
+        admissionFallbackWarned = true
+        try {
+          ctx.logger?.warn?.('[session-delete] 当前 DSH 未提供 connection.requestRejection，路由仅由自定义头保护')
+        } catch {
+          /* ignore */
+        }
+      }
+      return undefined
+    }
+    try {
+      const rejection = connection.requestRejection(req)
+      // 契约（ConnectionRequestRejection）只有 401 | 403 | undefined，其余一律视为检查失败
+      if (rejection === undefined || rejection === 401 || rejection === 403) return rejection
+      throw new Error(`requestRejection 返回了未知值：${String(rejection)}`)
+    } catch (error) {
+      throw admissionFailed(error)
+    }
+  }
+
   function guard(handler) {
     return async (req, res) => {
       try {
+        const rejection = requestRejection(req)
+        if (rejection !== undefined) {
+          throw httpError(
+            rejection,
+            rejection === 403 ? 'FORBIDDEN' : 'UNAUTHORIZED',
+            rejection === 403
+              ? '请求未通过 DSH 的 Host/Origin 校验：请通过 dsh web 打印的地址访问，或将当前访问域名加入 trustedHosts'
+              : 'DSH 登录已失效：请重新打开 dsh web 打印的地址后重试',
+          )
+        }
         if (req.method !== 'GET' && req.headers[PLUGIN_HEADER] !== 'session-delete') {
           throw httpError(403, 'FORBIDDEN', `缺少 ${PLUGIN_HEADER} 头`)
         }

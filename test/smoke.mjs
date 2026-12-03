@@ -9,7 +9,7 @@
  * 运行：node test/smoke.mjs
  */
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { appendFile, mkdtemp, mkdir, readFile, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { apply } from '../src/index.js'
@@ -977,6 +977,171 @@ const P = '/api/session-delete'
       assert.equal(rRestore.body.stillArchived, true, '无内部状态机时还原应保留归档态')
 
       Object.assign(reg, internals) // 恢复内部方法，不影响已完成的断言
+    })
+
+    // --- 最近活动时间：取日志文件 mtime（目录 mtime 不随原地追加变化） ---
+    await test('最近活动时间取日志文件 mtime：目录 mtime 停在旧时间也跟随日志更新', async () => {
+      const id = 'session-mtime001-0000-4000-8000-0000000000e1'
+      await createSession(id, cwdA, 64)
+      const dir = join(sessionsRoot, slug(cwdA), segOf(id))
+      const logFile = join(dir, 'session.jsonl.zstd')
+      // 目录 mtime 停在 2020 年：模拟「session.lock 常驻、日志只原地追加」的长期会话
+      const old = new Date('2020-01-01T00:00:00Z')
+      await utimes(dir, old, old)
+      const st0 = await stat(logFile)
+      assert.ok(st0.mtimeMs - old.getTime() > 86400000, '前置：日志应远比目录新')
+      const r = res()
+      await routes.get(`${P}/list`)(get(`${P}/list`), r)
+      const row = r.body.sessions.find((s) => s.id === id)
+      assert.ok(Math.abs(row.mtimeMs - st0.mtimeMs) < 2, `mtimeMs 应等于日志 mtime，实际 ${row.mtimeMs} / 日志 ${st0.mtimeMs}`)
+
+      // 追加日志（不新建/删除文件，目录 mtime 不变）：记录缓存按日志 mtime:size 失效
+      await appendFile(logFile, 'y'.repeat(16))
+      const st1 = await stat(logFile)
+      const r2 = res()
+      await routes.get(`${P}/list`)(get(`${P}/list`), r2)
+      const row2 = r2.body.sessions.find((s) => s.id === id)
+      assert.ok(Math.abs(row2.mtimeMs - st1.mtimeMs) < 2, '追加后 mtimeMs 应跟随日志文件')
+      assert.equal(row2.sizeBytes, 80, '体积应随重新统计更新')
+      headers.splice(headers.findIndex((x) => x.id === id), 1)
+      await rm(dir, { recursive: true, force: true })
+    })
+
+    // --- 请求准入：复用 DSH 官方的 Host/Origin 围栏 + 浏览器认证 ---
+    await test('路由经 DSH 官方准入（connection.requestRejection）：403/401/抛错均不进 handler，放行后仍查自定义头', async () => {
+      const seen = []
+      const warnings = []
+      const connection = {
+        // 与真实 HostConnectionService.requestRejection 同形：返回 401/403 或 undefined
+        requestRejection: (req) => {
+          const mark = req.headers['x-test-mark'] ?? 'ok'
+          seen.push(mark)
+          if (mark === 'throw') throw new Error('boom')
+          if (mark === 'rebound') return 403
+          if (mark === 'anon') return 401
+          return undefined
+        },
+      }
+      const routes2 = new Map()
+      const ctx2 = {
+        ...ctx,
+        logger: { warn: (...args) => warnings.push(args.map(String).join(' ')) },
+        get: (name) => (name === 'connection' ? connection : ctx.get(name)),
+        webServer: { register: (route) => routes2.set(route.path, route.handler) },
+      }
+      apply(ctx2)
+      const call = async (method, path, obj, { mark, withHeader = true } = {}) => {
+        const req = bodyReq(method, path, obj, withHeader)
+        if (mark !== undefined) req.headers['x-test-mark'] = mark
+        const r = res()
+        await routes2.get(path)(req, r)
+        return r
+      }
+      // 不存在于清单的 id：若准入没拦住，结果会是 404 而不是 403——测试可见且不会误删
+      const ghost = 'session-zzzz9999-0000-4000-8000-000000000009'
+
+      // 未通过 Host/Origin 围栏（如 DNS rebinding）→ 403，handler 不执行
+      const r403 = await call('POST', `${P}/delete`, { id: ghost }, { mark: 'rebound' })
+      assert.equal(r403.status, 403)
+      assert.equal(r403.body.error.code, 'FORBIDDEN')
+      // 未通过浏览器认证 → 401（GET 同样要求认证，与官方 /api 一致）
+      const r401 = await call('GET', `${P}/trash`, null, { mark: 'anon' })
+      assert.equal(r401.status, 401)
+      assert.equal(r401.body.error.code, 'UNAUTHORIZED')
+      // 准入检查自身抛错 → 500：删除接口宁可失败也不放行；细节进日志、不回给客户端
+      const r500 = await call('GET', `${P}/trash`, null, { mark: 'throw' })
+      assert.equal(r500.status, 500)
+      assert.equal(r500.body.error.code, 'ADMISSION_FAILED')
+      assert.ok(!String(r500.body.error.message).includes('boom'), '内部异常细节不回给客户端')
+      assert.ok(warnings.some((w) => w.includes('boom')), '内部异常细节应进宿主日志')
+      // 放行：GET 正常；POST 仍要求自定义头（第二道防线保留）
+      const rOk = await call('GET', `${P}/trash`)
+      assert.equal(rOk.status, 200)
+      const rNoHdr = await call('POST', `${P}/purge`, { entry: 'no-such-entry' }, { withHeader: false })
+      assert.equal(rNoHdr.status, 403)
+      assert.ok(String(rNoHdr.body.error.message).includes('x-dsh-plugin'), '应是自定义头缺失的 403，而非准入失败')
+      assert.deepEqual(seen, ['rebound', 'anon', 'throw', 'ok', 'ok'])
+    })
+
+    await test('旧版宿主（无 connection 服务）：维持「仅自定义头」的旧行为', async () => {
+      // 基础 ctx 的 get() 不认识 'connection' → 准入跳过；本套件其余用例都走这条路径
+      const rGet = res()
+      await routes.get(`${P}/trash`)(get(`${P}/trash`), rGet)
+      assert.equal(rGet.status, 200)
+      const rPost = res()
+      await routes.get(`${P}/purge`)(bodyReq('POST', `${P}/purge`, { entry: 'no-such-entry' }, false), rPost)
+      assert.equal(rPost.status, 403)
+      assert.ok(String(rPost.body.error.message).includes('x-dsh-plugin'))
+    })
+
+    await test('准入回退分支：服务缺失只告警一次并回退；未知返回值 / 查找抛错一律拒绝', async () => {
+      const warnings = []
+      // 先让日志器抛错：旧宿主的回退告警失败不能影响放行，也不能把回退变成 500
+      let warnThrows = true
+      // mode：missing（无 connection 服务）| no-method（服务在但没有 requestRejection）| throw（查找抛错）| unknown | null
+      let mode = 'missing'
+      const connection = { requestRejection: () => (mode === 'unknown' ? 418 : null) }
+      const routes3 = new Map()
+      const ctx3 = {
+        ...ctx,
+        logger: {
+          warn: (...args) => {
+            warnings.push(args.map(String).join(' '))
+            if (warnThrows) throw new Error('logger broken')
+          },
+        },
+        get: (name) => {
+          if (name !== 'connection') return ctx.get(name)
+          if (mode === 'throw') throw new Error('lookup exploded')
+          if (mode === 'missing') return undefined
+          if (mode === 'no-method') return {}
+          return connection
+        },
+        webServer: { register: (route) => routes3.set(route.path, route.handler) },
+      }
+      apply(ctx3)
+      const callTrash = async () => {
+        const r = res()
+        await routes3.get(`${P}/trash`)(get(`${P}/trash`), r)
+        return r
+      }
+      // 旧版宿主：没有 connection 服务 → 放行到原有检查；只告警一次，告警抛错也不影响放行
+      assert.equal((await callTrash()).status, 200)
+      assert.equal((await callTrash()).status, 200, '告警失败后的第二个请求行为应一致')
+      assert.equal(warnings.length, 1, '服务缺失只应告警一次')
+      assert.ok(warnings[0].includes('requestRejection'))
+      warnThrows = false
+      // 服务在但没有 requestRejection 方法：同样回退，不重复告警
+      mode = 'no-method'
+      assert.equal((await callTrash()).status, 200)
+      assert.equal(warnings.length, 1)
+      // 查找服务本身抛错：拒绝
+      mode = 'throw'
+      const rThrow = await callTrash()
+      assert.equal(rThrow.status, 500)
+      assert.equal(rThrow.body.error.code, 'ADMISSION_FAILED')
+      // 契约（401 | 403 | undefined）之外的返回值：一律视为检查失败，不放行
+      for (mode of ['unknown', 'null']) {
+        const r = await callTrash()
+        assert.equal(r.status, 500, `mode=${mode}`)
+        assert.equal(r.body.error.code, 'ADMISSION_FAILED', `mode=${mode}`)
+      }
+      assert.ok(warnings.some((w) => w.includes('418')), '未知返回值应进宿主日志')
+    })
+
+    await test('收尾：各次 apply 触发的 boot reconcile 已落定（无残留 ghost）', async () => {
+      // apply 尾部的 boot reconcile 是 fire-and-forget。等它把归档集里「既不在清单、
+      // 也不在运行/打开中」的 ghost 清完（或超时），再让套件清理临时目录——
+      // 否则它可能与 rm(home) 抢写 audit.log。
+      const hasGhost = () =>
+        [...archived].some((id) => !headers.some((h) => h.id === id) && !running.has(id) && !liveIdle.has(id))
+      const deadline = Date.now() + 2000
+      while (hasGhost() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10))
+      assert.ok(!hasGhost(), 'boot reconcile 应在超时前清完 ghost')
+      // 没有 ghost 时上面的循环不会等待，而后台 reconcile 仍可能在收尾（例如 trailing 的
+      // 审计写入）：再让出若干轮事件循环，给它们落定的机会。
+      for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r))
+      await new Promise((r) => setTimeout(r, 50))
     })
 
     await rm(home, { recursive: true, force: true })

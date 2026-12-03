@@ -24,8 +24,8 @@ dsh plugin --profile web add github:xohmai/dsh-session-delete
 **方式二：tarball 离线分发（内网场景）**
 
 ```sh
-npm pack                                               # 产出 dsh-session-delete-0.6.0.tgz
-dsh plugin --profile web add ./dsh-session-delete-0.6.0.tgz
+npm pack                                               # 产出 dsh-session-delete-0.6.1.tgz
+dsh plugin --profile web add ./dsh-session-delete-0.6.1.tgz
 ```
 
 ## 使用
@@ -38,6 +38,8 @@ dsh plugin --profile web add ./dsh-session-delete-0.6.0.tgz
 6. **历史孤儿清理**：v0.6.0 之前删除主会话遗留的孤儿子会话（父已不在磁盘）在「全部会话」页签带红色「孤儿」标记，工具条出现「孤儿 (N)」过滤按钮——点开、全选、删除即完成清理（插件绝不在启动时自动删任何数据）
 7. **删除后不会回到侧栏**：会话的归档 id 在运行期间有意保留（它只是侧栏的隐藏标记；没有行数据的 ghost id 在官方 UI 里不渲染任何东西）。运行期间摘除它会广播归档变更，把已连接客户端列表缓存里的残留行重新显示出来——因此 ghost 统一在重启 DSH 时由启动 reconcile 清理（此刻所有客户端都用全新基线，摘除绝对安全）
 8. 回收站还原不受此限制：文件归位 + 自动解除归档，会话立即回到侧栏原分组
+9. **最近活动时间**（v0.6.1）：取会话日志文件的 mtime。此前取的是目录 mtime——日志是原地追加，目录时间只在新建/删除文件时才变，长期使用的会话会被排到末尾、落进「30 天未动」过滤
+10. **接口准入**（v0.6.1）：插件路由与官方 `/api` 走同一套 Host/Origin 校验和浏览器认证（复用 DSH 的 `connection.requestRejection`），防 DNS rebinding。因此 `curl` 等不带登录 Cookie 的请求会得到 401：请通过 `dsh web` 打印的地址访问；用非本机地址的域名访问时，需将它加入 `trustedHosts`（与官方 `/api` 的要求相同）
 
 **旧版 DSH 回退**：在线解除归档走 workspaceRegistry 内部状态机，插件启动时自动探测能力；不可用时隐藏还原入口，可在 DSH 停止时运行 `node tools/unhide.mjs <sessionId>` 离线找回。旧版同样无法在重启时清理归档 ghost（能力缺失时 reconcile 静默跳过）。
 

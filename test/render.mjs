@@ -222,6 +222,114 @@ await test('回收站首次加载：居中动画（无计数）', () => {
   assert.ok(!html.includes('个会话'), '回收站是毫秒级接口，不显示计数')
 })
 
+// ---- 注册壳：settings.section + 官方导航图标槽（宿主按相同 id 匹配才渲染） ----
+await test('apply 注册两个槽位：图标 id 与 settings.section 一致；不再依赖 MutationObserver', async () => {
+  const injected = []
+  const registered = []
+  // apply 会往 document.head 挂一份 <style>（随 effect 清理）；Node 下给个最小桩
+  global.document = {
+    createElement: () => ({ textContent: '', remove() {} }),
+    head: { appendChild() {} },
+  }
+  try {
+    mod.apply({
+      effect(fn) {
+        fn()
+        return () => {}
+      },
+      slots: {
+        inject: (key, callback) => {
+          injected.push(key)
+          callback() // 槽位已声明：inject 立即执行回调（未声明时宿主不会调用）
+          return () => {}
+        },
+        register: (options, component) => {
+          registered.push({ ...options, component })
+          return () => {}
+        },
+      },
+    })
+  } finally {
+    delete global.document
+  }
+  assert.deepEqual(injected, ['settings.section', 'settings.section.icon'], '主入口先注册，图标在后')
+  const section = registered.find((r) => r.name === 'settings.section')
+  const icon = registered.find((r) => r.name === 'settings.section.icon')
+  assert.ok(section && icon, '两类贡献都应注册')
+  assert.equal(icon.id, section.id, '图标 id 必须与 section id 一致，否则宿主不渲染')
+  assert.equal(section.label(), '归档会话', 'section 的 label 不受影响')
+  const html = renderToString(h(icon.component, { size: 16 }))
+  assert.ok(html.startsWith('<svg'), `图标应是 svg，实际: ${html.slice(0, 80)}`)
+  assert.ok(html.includes('viewBox="0 0 16 16"') && html.includes('width="16"') && html.includes('height="16"'), '16 的 viewBox，按宿主给的 size 渲染')
+  assert.ok(html.includes('stroke-width="1.3"'), '与宿主 medium 档图标同粗细')
+  assert.ok(!html.includes('stroke-linecap'), '与宿主图标一致：默认平头端点')
+  assert.equal((html.match(/<path /g) || []).length, 5, '官方 trash-outline 是 5 段 path')
+  assert.equal((html.match(/stroke="currentColor"/g) || []).length, 5, '每段 path 都用 currentColor')
+  assert.ok(html.includes('aria-hidden="true"'), '装饰性图标应对读屏隐藏')
+  assert.ok(!html.includes('<text') && !html.includes('style='), '不含文本，也不带内联 style（与宿主图标一致）')
+  // 源码里不应再有改宿主 DOM 的 hack（只查实际用法，注释里提及不算）
+  assert.ok(!/new MutationObserver|typeof MutationObserver/.test(src), '不应再使用 MutationObserver')
+  assert.ok(!src.includes('data-sd-nav'), '不应再给宿主导航按钮打 data-sd-nav 标记')
+})
+
+await test('图标注册失败不影响主入口：section 仍注册，降级为默认图标并告警', async () => {
+  const registered = []
+  const warnings = []
+  const originalWarn = console.warn
+  console.warn = (...args) => warnings.push(args.map(String).join(' '))
+  global.document = {
+    createElement: () => ({ textContent: '', remove() {} }),
+    head: { appendChild() {} },
+  }
+  try {
+    mod.apply({
+      effect(fn) {
+        fn()
+        return () => {}
+      },
+      slots: {
+        inject: (key, callback) => callback(),
+        register: (options, component) => {
+          if (options.name === 'settings.section.icon') throw new Error('slot entry crashed')
+          registered.push(options.name, component)
+          return () => {}
+        },
+      },
+    })
+  } finally {
+    console.warn = originalWarn
+    delete global.document
+  }
+  assert.deepEqual(registered, ['settings.section', mod.ArchiveSettingsSection], 'section 必须照常注册')
+  assert.equal(warnings.length, 1, '应恰好告警一次')
+  assert.ok(warnings[0].includes('导航图标注册失败') && warnings[0].includes('slot entry crashed'), warnings[0])
+})
+
+// ---- 首次加载失败态：不能显示成「没有会话」 ----
+await test('首次加载失败：失败态 + 重试，不显示空态文案，错误只出现一次', () => {
+  const html = renderToString(h(SettingsPage, { close: () => {}, currentId: 'x', initialListError: 'DSH 登录已失效' }))
+  assert.ok(html.includes('会话清单加载失败'), '失败态标题')
+  assert.ok(html.includes('DSH 登录已失效'), '显示错误原因')
+  assert.ok(html.includes('重试'), '重试按钮')
+  assert.ok(!html.includes('没有已归档的会话'), '不应显示空态文案')
+  assert.equal(html.split('DSH 登录已失效').length - 1, 1, '错误原因只出现一次（顶部不再重复）')
+
+  const all = renderToString(h(SettingsPage, { close: () => {}, currentId: 'x', initialTab: 'all', initialListError: 'boom' }))
+  assert.ok(all.includes('会话清单加载失败') && !all.includes('没有可列出的会话'), '「全部会话」页签同理')
+
+  const trash = renderToString(h(SettingsPage, { close: () => {}, currentId: 'x', initialTab: 'trash', initialTrashError: 'boom' }))
+  assert.ok(trash.includes('回收站加载失败') && !trash.includes('回收站为空'), '回收站页签同理')
+})
+
+await test('已有数据时刷新失败：顶部错误行保留，列表照常渲染', () => {
+  const html = renderToString(h(SettingsPage, {
+    close: () => {}, currentId: 'x', initialList: [mkSession()], initialWorkspaces: [], initialListError: '刷新失败',
+  }))
+  assert.ok(html.includes('刷新失败'), '顶部错误行')
+  assert.ok(!html.includes('会话清单加载失败'), '已有数据时不走首次失败态')
+  assert.ok(html.includes('class="sd-row'), '列表照常渲染')
+})
+
 if (failed.length) {
   console.error(`\nFAILED: ${failed.join(', ')}`)
   process.exit(1)

@@ -8,6 +8,8 @@
  *       原分组立即可见）+ 单条删除（两步确认）+ 多选批量
  *     · 全部会话 —— 按工作区分组的全量清单，搜索/过滤/批量删除
  *     · 回收站 —— 按名称识别被删会话，多选批量还原 / 彻底删除 / 一键清空
+ *   settings.section.icon  上面这一行的导航图标（id 相同即匹配；旧版 DSH 未声明
+ *     该槽时不渲染，回退宿主默认图标）
  *
  * 数据全部来自本机 Host API（/api/session-delete/*）；删除当前打开的会话后
  * 经 workspaces.startSession() 切到同工作区空白会话，UI 不悬空。
@@ -81,20 +83,6 @@ window.__ModuleLoader__.load({
         display: flex;
         flex-direction: column;
         overflow: hidden;
-      }
-      /* 设置面板 nav 行：把回退的齿轮图标换成 16px 线性垃圾桶（currentColor mask） */
-      button[data-sd-nav] > svg:first-of-type { display: none !important }
-      button[data-sd-nav] > span:first-of-type::before {
-        content: '';
-        display: inline-block;
-        width: 16px;
-        height: 16px;
-        margin-right: 7px;
-        flex: none;
-        vertical-align: -3px;
-        background-color: currentColor;
-        -webkit-mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'><path d='M2.5 4.2h11M6.3 2.2h3.4M3.8 4.2l.55 8.5a1 1 0 0 0 1 .93h5.3a1 1 0 0 0 1-.93l.55-8.5M6.5 7v4.3M9.5 7v4.3'/></svg>") center / contain no-repeat;
-        mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'><path d='M2.5 4.2h11M6.3 2.2h3.4M3.8 4.2l.55 8.5a1 1 0 0 0 1 .93h5.3a1 1 0 0 0 1-.93l.55-8.5M6.5 7v4.3M9.5 7v4.3'/></svg>") center / contain no-repeat;
       }
       @media (prefers-reduced-motion: reduce) {
         .sd-fade, .sd-spin { animation: none !important }
@@ -356,12 +344,12 @@ window.__ModuleLoader__.load({
       const [trash, setTrash] = useState(props?.initialTrash ?? null)
       // 按数据域独立的加载/错误状态：回收站后台刷新不会干扰会话页签的按钮与错误提示
       const [listLoading, setListLoading] = useState(props?.initialListLoading ?? false)
-      const [listError, setListError] = useState(null)
+      const [listError, setListError] = useState(props?.initialListError ?? null)
       // 流式清单进度：{ count, total }——count 为已到达的会话行数，total 来自
       // 首行 meta。仅首次加载（list === null）时展示，静默刷新不显示。
       const [listProgress, setListProgress] = useState(props?.initialListProgress ?? null)
       const [trashLoading, setTrashLoading] = useState(props?.initialTrashLoading ?? false)
-      const [trashError, setTrashError] = useState(null)
+      const [trashError, setTrashError] = useState(props?.initialTrashError ?? null)
       // 宿主 /list 上报的在线解除归档能力（registry 内部状态机可用性）；
       // 旧版 DSH 为 false：隐藏还原入口，保留离线 unhide 指引
       const [unarchiveSupported, setUnarchiveSupported] = useState(props?.initialUnarchiveSupported ?? true)
@@ -982,8 +970,23 @@ window.__ModuleLoader__.load({
         )
       }
 
+      /**
+       * 首次加载失败态（数据仍为 null 时请求出错）。不能落到各页签的空态文案：
+       * 对删除工具来说，「红字报错 + 没有会话」容易被读成数据丢了。已有数据时的
+       * 刷新失败不走这里——旧列表保持可操作，错误仍显示在页面顶部那一行。
+       */
+      function LoadFailed({ title, message, onRetry }) {
+        return h('div', { style: { fontSize: 13, color: T.secondary, padding: '8px 0', lineHeight: '20px' } }, [
+          h('div', { key: 't', style: { color: T.err, fontWeight: 600 } }, title),
+          message ? h('div', { key: 'm', style: { marginTop: 4 } }, message) : null,
+          h('button', { key: 'r', className: 'sd-btn', style: { ...smallBtn, marginTop: 8 }, onClick: onRetry }, '重试'),
+        ])
+      }
+      const LIST_FAILED_TITLE = '会话清单加载失败，尚未读取到任何数据。'
+
       function ArchivedTab() {
         if (listLoading && list === null) return h(CenterLoading, { label: '正在读取会话数据', count: listProgress?.count, total: listProgress?.total })
+        if (list === null && listError) return h(LoadFailed, { title: LIST_FAILED_TITLE, message: listError, onRetry: loadList })
         if (archivedSessions.length === 0) {
           return h('div', { style: { fontSize: 13, color: T.secondary, padding: '8px 0', lineHeight: '20px' } }, [
             h('div', { key: 'a' }, '没有已归档的会话。'),
@@ -995,6 +998,7 @@ window.__ModuleLoader__.load({
 
       function AllTab() {
         if (listLoading && list === null) return h(CenterLoading, { label: '正在读取会话数据', count: listProgress?.count, total: listProgress?.total })
+        if (list === null && listError) return h(LoadFailed, { title: LIST_FAILED_TITLE, message: listError, onRetry: loadList })
         if (sessions.length === 0) return h('div', { style: { fontSize: 13, color: T.secondary, padding: '8px 0' } }, '没有可列出的会话')
         return h(
           'div',
@@ -1033,6 +1037,9 @@ window.__ModuleLoader__.load({
 
       function TrashTab() {
         if (trashLoading && trash === null) return h(CenterLoading, { label: '正在读取回收站' })
+        if (trash === null && trashError) {
+          return h(LoadFailed, { title: '回收站加载失败，尚未读取到任何数据。', message: trashError, onRetry: loadTrash })
+        }
         const items = trash ?? []
         return h(
           'div',
@@ -1204,6 +1211,10 @@ window.__ModuleLoader__.load({
       }
 
       // ---------- 页面：头部区固定，仅列表滚动 ----------
+      // 顶部错误行只负责「已有数据时的刷新失败」；首次加载失败由页签主体里的
+      // 失败态（含重试）呈现，这里不再重复一遍。
+      const activeError = tab === 'trash' ? trashError : listError
+      const activeData = tab === 'trash' ? trash : list
       return h(
         'div',
         { className: 'sd-page', style: { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 } },
@@ -1225,7 +1236,9 @@ window.__ModuleLoader__.load({
             ),
           ]),
           h(Toolbar, { key: 'tb' }),
-          (tab === 'trash' ? trashError : listError) ? h('div', { key: 'err', style: { fontSize: 13, color: T.err, padding: '8px 0', flex: 'none' } }, tab === 'trash' ? trashError : listError) : null,
+          activeData !== null && activeError
+            ? h('div', { key: 'err', style: { fontSize: 13, color: T.err, padding: '8px 0', flex: 'none' } }, activeError)
+            : null,
           h(NoticeBanner, { key: 'notice', notice, onClose: () => setNotice(null) }),
           h(
             'div',
@@ -1238,35 +1251,34 @@ window.__ModuleLoader__.load({
     }
 
     // =========================================================================
-    // 注册壳：恒定 hooks + 自有错误边界 + nav 图标 retag
+    // 注册壳：恒定 hooks + 自有错误边界 + 官方导航图标槽
     // =========================================================================
 
     /** 设置面板 nav 行的显示文本（与注册 label 一致）。 */
     const NAV_LABEL = '归档会话'
 
     /**
-     * 给设置面板 nav 行打 data-sd-nav 标记（幂等）。
-     * 官方面板按 section id 硬编码 nav 图标（models/agent-presets/plugins），
-     * 其余 id 一律回退为与设置入口相同的齿轮；注册协议没有 icon 字段。
-     * 判定条件：按钮的直接子 span 文本 === NAV_LABEL 且按钮有 svg 直接子节点
-     * （nav 行图标是 svg；本插件页签里的同名文本按钮没有 svg，不会误伤）。
-     * 标记后由 CSS 隐藏齿轮、以 currentColor mask 画 16px 线性垃圾桶。
+     * 设置面板导航行的垃圾桶图标（官方 settings.section.icon 槽）。
+     * 宿主按与 settings.section 贡献相同的 id 匹配，负责按钮、标签和装饰容器；
+     * 组件只收 size（像素），颜色走 currentColor，与同一排的宿主图标一致。
+     *
+     * 图形直接取自宿主内置图标 dsw-icon-trash-outline-medium（DSH 前端图标集，
+     * MIT License, Copyright (c) 2026 DeepSeek），这样与相邻的官方导航图标同宽
+     * 同重：viewBox 16、stroke 1.3、默认平头端点、5 段 path。
      */
-    function tagNavButtons(root) {
-      if (typeof document === 'undefined') return
-      try {
-        const scope = root ?? document
-        const buttons = scope.querySelectorAll ? scope.querySelectorAll('button') : []
-        for (const btn of buttons) {
-          if (btn.hasAttribute('data-sd-nav')) continue
-          const span = btn.querySelector(':scope > span')
-          if (span && span.textContent === NAV_LABEL && btn.querySelector(':scope > svg')) {
-            btn.setAttribute('data-sd-nav', '1')
-          }
-        }
-      } catch {
-        /* retag 失败只影响图标，不影响功能 */
-      }
+    const TRASH_ICON_PATHS = [
+      'M1.28149 3.88831H14.7187',
+      'M5.41602 3.88833V2.47962C5.41602 2.29282 5.52492 2.11366 5.71876 1.98157C5.9126 1.84948 6.17551 1.77527 6.44964 1.77527H9.55053C9.82466 1.77527 10.0876 1.84948 10.2814 1.98157C10.4753 2.11366 10.5842 2.29282 10.5842 2.47962V3.88833',
+      'M2.57349 3.88831L3.19366 13.2943C3.21937 13.5502 3.33952 13.7872 3.53065 13.9593C3.72178 14.1313 3.97016 14.2259 4.22729 14.2246H11.7728C12.0299 14.2259 12.2783 14.1313 12.4694 13.9593C12.6605 13.7872 12.7807 13.5502 12.8064 13.2943L13.4266 3.88831',
+      'M6.44946 6.98926V11.1238',
+      'M9.55054 6.98926V11.1238',
+    ]
+    function TrashIcon({ size = 16 }) {
+      return h(
+        'svg',
+        { viewBox: '0 0 16 16', width: size, height: size, fill: 'none', strokeWidth: 1.3, 'aria-hidden': true },
+        TRASH_ICON_PATHS.map((d, i) => h('path', { key: i, d, stroke: 'currentColor' })),
+      )
     }
 
     /** 渲染错误兜底：把「一片空白」变成可见的错误信息（SlotErrorBoundary 只渲染空 div）。 */
@@ -1328,28 +1340,26 @@ window.__ModuleLoader__.load({
         document.head.appendChild(el)
         return () => el.remove()
       })
-      // 常驻 nav 图标 retag：设置面板每次打开/切换 section 都会重建 nav 行 DOM，
-      // 依赖组件渲染时机调度会漏（未选中本页时组件根本不渲染）。观察 DOM 变化，
-      // 按钮一出现就打标——开销极小（只查新增节点里的 button）。
-      ctx.effect(() => {
-        if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return
-        const observer = new MutationObserver((mutations) => {
-          for (const mutation of mutations) {
-            for (const node of mutation.addedNodes) {
-              if (node.nodeType !== 1) continue
-              if (node.tagName === 'BUTTON') tagNavButtons(node)
-              else if (node.querySelectorAll) tagNavButtons(node)
-            }
-          }
-        })
-        observer.observe(document.body, { childList: true, subtree: true })
-        tagNavButtons()
-        return () => observer.disconnect()
-      })
       ctx.effect(() =>
         ctx.slots.inject('settings.section', () =>
           ctx.slots.register({ name: 'settings.section', id: 'session-delete', order: 20, label: () => NAV_LABEL }, ArchiveSettingsSection),
         ),
+      )
+      // 官方导航图标槽：id 与上面的 settings.section 贡献一致即生效（不匹配的 id
+      // 不渲染）。旧版 DSH 未声明该槽时 inject 的回调不会执行——回退为宿主默认
+      // 图标。不再用 MutationObserver 改宿主 DOM（监听整个 document.body、按按钮
+      // 文字打标：既随宿主改版失效，又在聊天流式渲染时持续触发）。
+      // 图标只是装饰：inject 在槽位已声明时会同步执行回调，所以放在主入口之后，
+      // 并把 register 包起来——它失败只是没有图标，绝不能让设置页入口消失。
+      ctx.effect(() =>
+        ctx.slots.inject('settings.section.icon', () => {
+          try {
+            return ctx.slots.register({ name: 'settings.section.icon', id: 'session-delete', order: 20 }, TrashIcon)
+          } catch (error) {
+            console.warn('[dsh-session-delete] 导航图标注册失败，使用宿主默认图标', error)
+            return () => {}
+          }
+        }),
       )
     }
 
@@ -1357,6 +1367,7 @@ window.__ModuleLoader__.load({
     exports.inject = ['slots', 'workspaces']
     exports.SettingsPage = SettingsPage
     exports.ArchiveSettingsSection = ArchiveSettingsSection
+    exports.TrashIcon = TrashIcon
     return module.exports
   },
 })
