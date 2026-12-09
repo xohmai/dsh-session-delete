@@ -104,10 +104,23 @@ jobs:
             exit 1
           else
             # 令牌这条路总是先暂存：维护者在 npmjs.com 点 Approve（需要两步验证）后才上线
-            npm stage publish ${flags}
+            out="$(npm stage publish ${flags} 2>&1)" || { printf '%s\n' "${out}"; exit 1; }
+            printf '%s\n' "${out}"
             if [ "${DRY_RUN}" != "true" ]; then
+              # 输出里有一行「+ @xohmai/dsh-session-delete@X.Y.Z (staged with id <uuid>)」
+              stage_id="$(printf '%s\n' "${out}" | sed -nE 's/.*staged with id ([0-9a-f-]{36}).*/\1/p' | head -n 1)"
               echo "staged=true" >> "${GITHUB_OUTPUT}"
-              echo "::notice title=Staged, waiting for your approval::The version is in npm's staging area. Approve it under Staged Packages in your npmjs.com account settings, or run: npm stage list @xohmai/dsh-session-delete && npm stage approve <stage-id>"
+              status="unknown"
+              if [ -n "${stage_id}" ]; then
+                # npm 先对暂存的包做自动验证（实测约 3 分钟），验证通过前不能批准
+                for attempt in $(seq 1 24); do
+                  status="$(npm stage view "${stage_id}" 2>/dev/null | sed -nE 's/^status:[[:space:]]*//p' | tr -d '\r')" || status=""
+                  [ -n "${status}" ] && [ "${status}" != "validating" ] && break
+                  sleep 15
+                done
+                status="${status:-unknown}"
+              fi
+              echo "::notice title=Staged, waiting for your approval::@xohmai/dsh-session-delete is in npm's staging area (status: ${status}). Approve it under Staged Packages in your npmjs.com account settings, or run: npm stage approve ${stage_id:-<stage-id>}"
             fi
           fi
 
