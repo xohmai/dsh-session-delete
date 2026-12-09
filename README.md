@@ -33,8 +33,8 @@ dsh plugin --profile web add github:xohmai/dsh-session-delete
 **方式三：tarball 离线分发（内网场景）**
 
 ```sh
-npm pack        # 产出 xohmai-dsh-session-delete-0.6.2.tgz
-dsh plugin --profile web add ./xohmai-dsh-session-delete-0.6.2.tgz
+npm pack        # 产出 xohmai-dsh-session-delete-0.6.3.tgz
+dsh plugin --profile web add ./xohmai-dsh-session-delete-0.6.3.tgz
 ```
 
 **从 0.6.1 及更早版本升级**：旧版的包名是 `dsh-session-delete`，v0.6.2 起改为 `@xohmai/dsh-session-delete`（npm 上的原名已被别的插件占用）。DSH 按包名区分插件，新旧两个包会被当成两个插件，切换前请先卸载旧包：
@@ -74,7 +74,7 @@ npm test   # node test/smoke.mjs && node test/render.mjs
 **发布新版本**：把 `package.json` 的 `version` 和 `CHANGELOG.md` 改好并合入 `main`，再推送同名的 `vX.Y.Z` 标签。GitHub Actions 会跑测试，并通过 npm 可信发布（OIDC，仓库里不保存令牌）自动发布到 npm：
 
 ```sh
-git tag v0.6.3 && git push origin v0.6.3
+git tag vX.Y.Z && git push origin vX.Y.Z
 ```
 
 标签必须与 `package.json` 的版本号一致；该版本已经在 npm 上时，工作流会直接跳过。首次使用前要在 npmjs.com 的包设置里配置一次可信发布，步骤写在 `.github/workflows/publish.yml` 的顶部注释里。

@@ -1,6 +1,6 @@
 {
   "name": "@xohmai/dsh-session-delete",
-  "version": "0.6.2",
+  "version": "0.6.3",
   "description": "Real session deletion for DeepSeek Harness: a settings-page manager with trash & restore, cascade delete of subagent sessions, archived cleanup, and batch delete",
   "type": "module",
   "license": "Apache-2.0",
