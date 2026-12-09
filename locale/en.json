@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Session delete",
+    "description": "Really deletes DSH sessions from disk. Open Settings → 归档会话: the 归档会话 (Archived sessions) tab lists archived sessions for restoring or deleting; the 全部会话 (All sessions) tab groups every session by workspace with search, filters, and batch delete; the 回收站 (Trash) tab restores or purges deleted sessions. Deletions go to the trash first and can be restored until purged; purging is permanent. Running sessions are never deleted, and deleting a parent session moves its subagent sessions to the trash with it. The trash lives in ~/.dsh/trash/sessions/, and every delete and restore is written to audit.log there. Turning the plugin off removes the settings page; the trash stays on disk."
+  }
+}

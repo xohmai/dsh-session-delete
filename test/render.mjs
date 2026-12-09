@@ -86,6 +86,15 @@ const test = (name, fn) =>
       console.error(`  ✗ ${name}\n    ${e?.stack ?? e}`)
     })
 
+// 宿主按解析到的清单包名识别浏览器模块，cordis.patch.yml 的 name 则决定 Loader
+// 去解析哪个包——任何一处落后于 package.json，插件都会静默失效（不报错，只是不出现）。
+await test('三处包名一致：模块 id 与 cordis.patch.yml 的 name 都等于 package.json 的 name', () => {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+  const patch = readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8').match(/^\s*name:\s*'?(.+?)'?\s*$/m)?.[1]
+  assert.equal(def.id, pkg.name, 'client.js 的 __ModuleLoader__ id 必须等于 package.json 的 name')
+  assert.equal(patch, pkg.name, 'cordis.patch.yml 的 name 必须等于 package.json 的 name')
+})
+
 await test('SettingsPage 默认 props 渲染（undefined props 不得抛错）', () => {
   const html = renderToString(h(SettingsPage))
   assert.ok(typeof html === 'string' && html.length > 100)

@@ -3,4 +3,4 @@
 # dsh.client and exports "./client".
 - insert:
     - id: session-delete
-      name: dsh-session-delete
+      name: '@xohmai/dsh-session-delete'

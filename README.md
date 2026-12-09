@@ -10,23 +10,41 @@ DSH（DeepSeek Harness）会话删除插件：官方「归档」只把会话移�
 
 ## 安装
 
-`dsh plugin add` 会自动完成依赖链接与 profile 注册，装完重启 `dsh web` 生效。卸载：`dsh plugin --profile web remove dsh-session-delete`。
+`dsh plugin add` 会自动完成依赖安装与 profile 注册，装完重启 `dsh web` 生效。卸载：`dsh plugin --profile web remove @xohmai/dsh-session-delete`。
 
-**方式一：GitHub 直装（推荐）**
+**方式一：npm 在线包（推荐）**
+
+```sh
+dsh plugin --profile web add @xohmai/dsh-session-delete
+# 锁定版本：dsh plugin --profile web add @xohmai/dsh-session-delete@<版本号>
+```
+
+npm 上的 `dsh-session-delete` 是另一位作者的不同插件，安装时不要漏掉 `@xohmai/` 前缀。
+
+**方式二：GitHub 直装**
 
 ```sh
 dsh plugin --profile web add github:xohmai/dsh-session-delete
-# 锁定版本更安全：github:xohmai/dsh-session-delete#<commit-sha>
+# 锁定 commit 更安全：github:xohmai/dsh-session-delete#<commit-sha>
 ```
 
 本插件零构建（纯 JS，无 TypeScript / 无打包步骤），git 安装不会踩「源码拉下来没跑 build」的坑，也无需 pnpm allowBuilds 授权。
 
-**方式二：tarball 离线分发（内网场景）**
+**方式三：tarball 离线分发（内网场景）**
 
 ```sh
-npm pack                                               # 产出 dsh-session-delete-0.6.1.tgz
-dsh plugin --profile web add ./dsh-session-delete-0.6.1.tgz
+npm pack        # 产出 xohmai-dsh-session-delete-0.6.2.tgz
+dsh plugin --profile web add ./xohmai-dsh-session-delete-0.6.2.tgz
 ```
+
+**从 0.6.1 及更早版本升级**：旧版的包名是 `dsh-session-delete`，v0.6.2 起改为 `@xohmai/dsh-session-delete`（npm 上的原名已被别的插件占用）。DSH 按包名区分插件，新旧两个包会被当成两个插件，切换前请先卸载旧包：
+
+```sh
+dsh plugin --profile web remove dsh-session-delete
+dsh plugin --profile web add @xohmai/dsh-session-delete
+```
+
+回收站和审计日志存放在 `~/.dsh/trash/sessions/`，与包名无关，换包后照常可用。
 
 ## 使用
 

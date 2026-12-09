@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.2
+
+- Package: renamed to `@xohmai/dsh-session-delete` and published to npm; the recommended install is now `dsh plugin --profile web add @xohmai/dsh-session-delete`. The unscoped `dsh-session-delete` name on npm belongs to a different plugin, so the package could not be published under the old name, and the plugin market links an npm package to a repository by the name the repository's `package.json` declares. DSH identifies a plugin by its package name: remove `dsh-session-delete` before adding `@xohmai/dsh-session-delete`, otherwise both are loaded as separate plugins. The client module `id` follows the package name. The trash and audit log live under `~/.dsh/trash/sessions/` and are unaffected by the rename
+- Display: added `meta.title` and `meta.description` in `locale/zh.json` and `locale/en.json` (exported as `./locale/*.json`), so Plugin Manager and Settings show a localized title and description instead of falling back to the package name and description
+
 ## 0.6.1
 
 - Fix: a session's "last activity" time (`mtimeMs`) now comes from its log file instead of its directory. A directory's mtime only changes when a file is created or deleted inside it, while logs are appended in place and `session.lock` is a persistent lease file, so long-lived sessions were sorted and filtered ("30 天未动") as if untouched since first opened. The log is already `stat`-ed for the record cache, so this costs no extra I/O; sessions without a readable log fall back to the directory mtime as before

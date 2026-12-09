@@ -1,7 +1,7 @@
 {
-  "name": "dsh-session-delete",
-  "version": "0.6.1",
-  "description": "Real session deletion for DeepSeek Harness: settings-page manager with trash & restore, archived-session cleanup, and batch delete",
+  "name": "@xohmai/dsh-session-delete",
+  "version": "0.6.2",
+  "description": "Real session deletion for DeepSeek Harness: a settings-page manager with trash & restore, cascade delete of subagent sessions, archived cleanup, and batch delete",
   "type": "module",
   "license": "Apache-2.0",
   "keywords": [
@@ -20,11 +20,13 @@
   "exports": {
     ".": "./src/index.js",
     "./client": "./src/client.js",
+    "./locale/*.json": "./locale/*.json",
     "./package.json": "./package.json"
   },
   "files": [
     "src",
     "tools",
+    "locale",
     "cordis.patch.yml",
     "SECURITY.md",
     "CHANGELOG.md"

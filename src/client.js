@@ -14,8 +14,9 @@
  * 数据全部来自本机 Host API（/api/session-delete/*）；删除当前打开的会话后
  * 经 workspaces.startSession() 切到同工作区空白会话，UI 不悬空。
  */
+// 模块 id 必须等于 package.json 的 name：宿主按解析到的清单包名识别浏览器模块。
 window.__ModuleLoader__.load({
-  id: 'dsh-session-delete',
+  id: '@xohmai/dsh-session-delete',
   factory: (require) => {
     const module = { exports: {} }
     const exports = module.exports
