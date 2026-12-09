@@ -67,6 +67,11 @@ jobs:
             echo "already=false" >> "${GITHUB_OUTPUT}"
           fi
 
+      - name: Check that npm accepts this workflow as a trusted publisher
+        # npm CLI 在换取被拒时只记一行详细日志，随后以「需要登录」失败；这里提前把 registry 的原话亮出来
+        if: steps.on_npm.outputs.already != 'true'
+        run: node .github/scripts/check-trusted-publishing.mjs
+
       - name: Publish
         if: steps.on_npm.outputs.already != 'true'
         env:

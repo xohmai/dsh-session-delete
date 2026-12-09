@@ -2,7 +2,7 @@
 
 ## 0.6.3
 
-- CI: pushing a `vX.Y.Z` tag now publishes that version to npm through trusted publishing (OIDC), so no token lives in the repository. The workflow runs the tests, requires the tag to match the version in `package.json`, skips versions that are already on npm, and can be dispatched manually as a dry run. The one-time npm setup is documented at the top of `.github/workflows/publish.yml`
+- CI: pushing a `vX.Y.Z` tag now publishes that version to npm through trusted publishing (OIDC), so no token lives in the repository. The workflow runs the tests, requires the tag to match the version in `package.json`, skips versions that are already on npm, and can be dispatched manually as a dry run. Before publishing it verifies the trusted-publishing setup, so a refused OIDC exchange is reported with the registry's reason instead of a generic login failure. The one-time npm setup is documented at the top of `.github/workflows/publish.yml`
 
 ## 0.6.2
 
