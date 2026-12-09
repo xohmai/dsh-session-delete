@@ -15,11 +15,10 @@
 #    npm registry 目前会拒绝并报 package not found（npm/cli#9969）。修复前走不了这条路。
 #
 # 2. 仓库密钥 NPM_TOKEN（备用）：GitHub 仓库 → Settings → Secrets and variables → Actions，
-#    添加一个 npm 粒度访问令牌（Packages and scopes：Read and write，选 @xohmai 这个 scope）。
-#    - 选「Read and write (stage only)」：工作流把版本提交到 npm 的暂存区，维护者在 npmjs.com
-#      的 Staged Packages 里点 Approve（需要两步验证）后才上线。npm 推荐的做法，长期有效。
-#    - 选「Read and write (publish and stage)」并勾选 Bypass 2FA：直接发布。但 npm 将在
-#      2027 年 1 月移除令牌直接发布的能力，届时自动退回暂存流程。
+#    添加一个 npm 粒度访问令牌（Packages and scopes：Read and write，只选 @xohmai/dsh-session-delete；
+#    选「Read and write (stage only)」最安全）。走这条路时工作流总是先把版本提交到 npm 的
+#    暂存区，维护者在 npmjs.com 的 Staged Packages 里点 Approve（需要两步验证）后才上线。
+#    这是 npm 推荐的做法，也是 2027 年 1 月之后令牌发布唯一保留的形式。
 name: Publish to npm
 
 on:
@@ -101,25 +100,14 @@ jobs:
             # 可信发布：不需要令牌，npm CLI 用 OIDC 身份换取发布凭据
             npm publish ${flags}
           elif [ -z "${NODE_AUTH_TOKEN}" ]; then
-            echo "::error title=No way to publish::npm did not accept this workflow as a trusted publisher (see the error above) and the repository has no NPM_TOKEN secret. Add that secret, or publish by hand with: npm publish --access public"
+            echo "::error title=No way to publish::npm did not accept this workflow as a trusted publisher (see the error above) and the repository has no NPM_TOKEN secret. Add that secret, or stage the version by hand with: npm stage publish --access public"
             exit 1
-          elif [ "${DRY_RUN}" = "true" ]; then
-            npm publish ${flags}
           else
-            # 有直接发布权限的令牌会直接发布；仅暂存的令牌会被 registry 要求走暂存流程（E_STAGE_REQUIRED）
-            # 步骤脚本默认带 -e 和 pipefail，这条管道失败时会直接退出，先关掉再取 npm 的退出码
-            set +e
-            npm publish ${flags} 2>&1 | tee npm-publish.log
-            code=${PIPESTATUS[0]}
-            set -e
-            if [ "${code}" -eq 0 ]; then
-              :
-            elif grep -q 'E_STAGE_REQUIRED' npm-publish.log; then
-              npm stage publish --access public
+            # 令牌这条路总是先暂存：维护者在 npmjs.com 点 Approve（需要两步验证）后才上线
+            npm stage publish ${flags}
+            if [ "${DRY_RUN}" != "true" ]; then
               echo "staged=true" >> "${GITHUB_OUTPUT}"
               echo "::notice title=Staged, waiting for your approval::The version is in npm's staging area. Approve it under Staged Packages in your npmjs.com account settings, or run: npm stage list @xohmai/dsh-session-delete && npm stage approve <stage-id>"
-            else
-              exit "${code}"
             fi
           fi
 

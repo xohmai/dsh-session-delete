@@ -2,7 +2,7 @@
 
 ## 0.6.3
 
-- CI: pushing a `vX.Y.Z` tag now publishes that version to npm. The workflow runs the tests, requires the tag to match the version in `package.json`, skips versions that are already on npm, and can be dispatched manually as a dry run. It first tries npm trusted publishing (OIDC, no token in the repository) and checks up front that npm accepts the workflow, reporting the registry's reason when it does not. When that is refused and an `NPM_TOKEN` secret is configured, it falls back to the token and stages the version for approval when the token cannot publish directly. After a successful publish it checks on the registry that the version is live. Setup for both ways is documented at the top of `.github/workflows/publish.yml`
+- CI: pushing a `vX.Y.Z` tag now publishes that version to npm. The workflow runs the tests, requires the tag to match the version in `package.json`, skips versions that are already on npm, and can be dispatched manually as a dry run. It first tries npm trusted publishing (OIDC, no token in the repository) and checks up front that npm accepts the workflow, reporting the registry's reason when it does not. When that is refused and an `NPM_TOKEN` secret is configured, it stages the version with the token for a maintainer to approve. After a successful publish it checks on the registry that the version is live. Setup for both ways is documented at the top of `.github/workflows/publish.yml`
 
 ## 0.6.2
 
