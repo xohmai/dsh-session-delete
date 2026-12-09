@@ -88,6 +88,7 @@ jobs:
         run: node .github/scripts/check-trusted-publishing.mjs
 
       - name: Publish
+        id: publish
         if: steps.on_npm.outputs.already != 'true'
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
@@ -115,8 +116,23 @@ jobs:
               :
             elif grep -q 'E_STAGE_REQUIRED' npm-publish.log; then
               npm stage publish --access public
+              echo "staged=true" >> "${GITHUB_OUTPUT}"
               echo "::notice title=Staged, waiting for your approval::The version is in npm's staging area. Approve it under Staged Packages in your npmjs.com account settings, or run: npm stage list @xohmai/dsh-session-delete && npm stage approve <stage-id>"
             else
               exit "${code}"
             fi
           fi
+
+      - name: Verify that the version is visible on npm
+        # 不只信发布命令的输出：版本可能还在处理，或者被放进了暂存区
+        if: steps.on_npm.outputs.already != 'true' && steps.publish.outcome == 'success' && steps.publish.outputs.staged != 'true' && inputs.dry_run != true
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          for attempt in $(seq 1 24); do
+            if npm view "@xohmai/dsh-session-delete@${version}" version >/dev/null 2>&1; then
+              echo "::notice title=Published::@xohmai/dsh-session-delete@${version} is on npm."
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::warning title=Not visible on npm yet::npm accepted the upload, but @xohmai/dsh-session-delete@${version} is still not on the registry after two minutes. It may still be processing; if the token can only stage, the version is waiting for approval under Staged Packages on npmjs.com. Check with: npm view @xohmai/dsh-session-delete@${version} version"
