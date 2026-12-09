@@ -1,0 +1,77 @@
+# 推送 vX.Y.Z 标签 → 自动把该版本发布到 npm。
+#
+# 认证用 npm「可信发布」（OIDC）：仓库里不保存任何令牌。npm CLI 用 GitHub Actions
+# 签发的短期凭据向 registry 换取一次性的发布凭据，并自动附带来源证明（provenance）。
+#
+# 一次性配置（npmjs.com → Packages → @xohmai/dsh-session-delete → Settings →
+# Trusted publishing → GitHub Actions）：
+#   Organization or user : xohmai
+#   Repository           : dsh-session-delete
+#   Workflow filename    : publish.yml（只填文件名）
+#   Allowed actions      : 另勾选允许 npm publish（新建的配置默认只允许 npm stage publish）
+# 新建的可信发布配置须在 2 天内成功发布一次才会生效，否则过期，需删除后重建。
+name: Publish to npm
+
+on:
+  push:
+    tags:
+      - 'v*'
+  # 手动运行：默认只演练（npm publish --dry-run），用来验证安装、测试和打包
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Run everything except the real publish
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    # 可信发布只支持 GitHub 托管的 runner，不支持 self-hosted
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # OIDC：npm CLI 用它换取一次性的发布凭据
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+          package-manager-cache: false # 发布构建不使用包缓存
+
+      - run: npm ci
+
+      - run: npm test
+
+      - name: Tag must match the version in package.json
+        if: github.event_name == 'push'
+        run: |
+          expected="v$(node -p "require('./package.json').version")"
+          if [ "${GITHUB_REF_NAME}" != "${expected}" ]; then
+            echo "::error title=Tag does not match version::${GITHUB_REF_NAME} was pushed, but package.json says ${expected}"
+            exit 1
+          fi
+
+      - name: Skip when this version is already on npm
+        id: on_npm
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          if npm view "@xohmai/dsh-session-delete@${version}" version >/dev/null 2>&1; then
+            echo "::notice title=Already published::@xohmai/dsh-session-delete@${version} is on npm already; nothing to publish"
+            echo "already=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "already=false" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Publish
+        if: steps.on_npm.outputs.already != 'true'
+        env:
+          DRY_RUN: ${{ inputs.dry_run || false }}
+        run: |
+          flags="--access public"
+          if [ "${DRY_RUN}" = "true" ]; then flags="${flags} --dry-run"; fi
+          npm publish ${flags}

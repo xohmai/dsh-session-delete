@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- CI: pushing a `vX.Y.Z` tag now publishes that version to npm through trusted publishing (OIDC), so no token lives in the repository. The workflow runs the tests, requires the tag to match the version in `package.json`, skips versions that are already on npm, and can be dispatched manually as a dry run. The one-time npm setup is documented at the top of `.github/workflows/publish.yml`
+
 ## 0.6.2
 
 - Package: renamed to `@xohmai/dsh-session-delete` and published to npm; the recommended install is now `dsh plugin --profile web add @xohmai/dsh-session-delete`. The unscoped `dsh-session-delete` name on npm belongs to a different plugin, so the package could not be published under the old name, and the plugin market links an npm package to a repository by the name the repository's `package.json` declares. DSH identifies a plugin by its package name: remove `dsh-session-delete` before adding `@xohmai/dsh-session-delete`, otherwise both are loaded as separate plugins. The client module `id` follows the package name. The trash and audit log live under `~/.dsh/trash/sessions/` and are unaffected by the rename
