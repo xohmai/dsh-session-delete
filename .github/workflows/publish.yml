@@ -1,15 +1,25 @@
 # 推送 vX.Y.Z 标签 → 自动把该版本发布到 npm。
 #
-# 认证用 npm「可信发布」（OIDC）：仓库里不保存任何令牌。npm CLI 用 GitHub Actions
-# 签发的短期凭据向 registry 换取一次性的发布凭据，并自动附带来源证明（provenance）。
+# 发布有两条路，工作流按顺序尝试：
 #
-# 一次性配置（npmjs.com → Packages → @xohmai/dsh-session-delete → Settings →
-# Trusted publishing → GitHub Actions）：
-#   Organization or user : xohmai
-#   Repository           : dsh-session-delete
-#   Workflow filename    : publish.yml（只填文件名）
-#   Allowed actions      : 另勾选允许 npm publish（新建的配置默认只允许 npm stage publish）
-# 新建的可信发布配置须在 2 天内成功发布一次才会生效，否则过期，需删除后重建。
+# 1. 可信发布（OIDC，首选）：仓库里不需要任何令牌。npm CLI 用 GitHub Actions 签发的短期凭据
+#    向 registry 换取一次性的发布凭据，并自动附带来源证明（provenance）。
+#    一次性配置（npmjs.com → Packages → @xohmai/dsh-session-delete → Settings →
+#    Trusted publishing → GitHub Actions）：
+#      Organization or user : xohmai
+#      Repository           : dsh-session-delete
+#      Workflow filename    : publish.yml（只填文件名）
+#      Allowed actions      : 另勾选允许 npm publish（新建的配置默认只允许 npm stage publish）
+#    新建的可信发布配置须在 2 天内成功发布一次才会生效，否则过期，需删除后重建。
+#    已知问题：本仓库创建于 2026-07-15 之后，GitHub 为这类仓库签发的是「不可变」身份格式，
+#    npm registry 目前会拒绝并报 package not found（npm/cli#9969）。修复前走不了这条路。
+#
+# 2. 仓库密钥 NPM_TOKEN（备用）：GitHub 仓库 → Settings → Secrets and variables → Actions，
+#    添加一个 npm 粒度访问令牌（Packages and scopes：Read and write，选 @xohmai 这个 scope）。
+#    - 选「Read and write (stage only)」：工作流把版本提交到 npm 的暂存区，维护者在 npmjs.com
+#      的 Staged Packages 里点 Approve（需要两步验证）后才上线。npm 推荐的做法，长期有效。
+#    - 选「Read and write (publish and stage)」并勾选 Bypass 2FA：直接发布。但 npm 将在
+#      2027 年 1 月移除令牌直接发布的能力，届时自动退回暂存流程。
 name: Publish to npm
 
 on:
@@ -68,15 +78,45 @@ jobs:
           fi
 
       - name: Check that npm accepts this workflow as a trusted publisher
-        # npm CLI 在换取被拒时只记一行详细日志，随后以「需要登录」失败；这里提前把 registry 的原话亮出来
+        # npm CLI 在换取被拒时只记一行详细日志，随后以「需要登录」失败；这里提前把 registry 的原话亮出来。
+        # 被拒且配置了 NPM_TOKEN 时只告警，下一步改走令牌。
+        id: oidc
         if: steps.on_npm.outputs.already != 'true'
+        env:
+          # 只告诉脚本「有没有配置令牌」，不传令牌本身
+          NPM_TOKEN_SET: ${{ secrets.NPM_TOKEN != '' }}
         run: node .github/scripts/check-trusted-publishing.mjs
 
       - name: Publish
         if: steps.on_npm.outputs.already != 'true'
         env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          TRUSTED_PUBLISHING: ${{ steps.oidc.outputs.accepted }}
           DRY_RUN: ${{ inputs.dry_run || false }}
         run: |
           flags="--access public"
           if [ "${DRY_RUN}" = "true" ]; then flags="${flags} --dry-run"; fi
-          npm publish ${flags}
+          if [ "${TRUSTED_PUBLISHING}" = "true" ]; then
+            # 可信发布：不需要令牌，npm CLI 用 OIDC 身份换取发布凭据
+            npm publish ${flags}
+          elif [ -z "${NODE_AUTH_TOKEN}" ]; then
+            echo "::error title=No way to publish::npm did not accept this workflow as a trusted publisher (see the error above) and the repository has no NPM_TOKEN secret. Add that secret, or publish by hand with: npm publish --access public"
+            exit 1
+          elif [ "${DRY_RUN}" = "true" ]; then
+            npm publish ${flags}
+          else
+            # 有直接发布权限的令牌会直接发布；仅暂存的令牌会被 registry 要求走暂存流程（E_STAGE_REQUIRED）
+            # 步骤脚本默认带 -e 和 pipefail，这条管道失败时会直接退出，先关掉再取 npm 的退出码
+            set +e
+            npm publish ${flags} 2>&1 | tee npm-publish.log
+            code=${PIPESTATUS[0]}
+            set -e
+            if [ "${code}" -eq 0 ]; then
+              :
+            elif grep -q 'E_STAGE_REQUIRED' npm-publish.log; then
+              npm stage publish --access public
+              echo "::notice title=Staged, waiting for your approval::The version is in npm's staging area. Approve it under Staged Packages in your npmjs.com account settings, or run: npm stage list @xohmai/dsh-session-delete && npm stage approve <stage-id>"
+            else
+              exit "${code}"
+            fi
+          fi

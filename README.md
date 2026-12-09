@@ -71,13 +71,16 @@ dsh plugin --profile web add @xohmai/dsh-session-delete
 npm test   # node test/smoke.mjs && node test/render.mjs
 ```
 
-**发布新版本**：把 `package.json` 的 `version` 和 `CHANGELOG.md` 改好并合入 `main`，再推送同名的 `vX.Y.Z` 标签。GitHub Actions 会跑测试，并通过 npm 可信发布（OIDC，仓库里不保存令牌）自动发布到 npm：
+**发布新版本**：把 `package.json` 的 `version` 和 `CHANGELOG.md` 改好并合入 `main`，再推送同名的 `vX.Y.Z` 标签。GitHub Actions 会跑测试，然后按顺序尝试两种发布方式：
+
+1. **npm 可信发布（OIDC）**：仓库里不保存令牌，需要在 npmjs.com 的包设置里配置一次，步骤写在 `.github/workflows/publish.yml` 的顶部注释里。本仓库创建于 2026-07-15 之后，npm 目前会拒绝这类仓库的可信发布（[npm/cli#9969](https://github.com/npm/cli/issues/9969)），修复前走不通。
+2. **仓库密钥 `NPM_TOKEN`**：一个 npm 粒度访问令牌（`@xohmai` scope，Read and write）。选「stage only」时，版本先进入 npm 的暂存区，到 npmjs.com 的 Staged Packages 点 Approve（需要两步验证）后上线——这是 npm 推荐的做法。
 
 ```sh
 git tag vX.Y.Z && git push origin vX.Y.Z
 ```
 
-标签必须与 `package.json` 的版本号一致；该版本已经在 npm 上时，工作流会直接跳过。首次使用前要在 npmjs.com 的包设置里配置一次可信发布，步骤写在 `.github/workflows/publish.yml` 的顶部注释里。
+标签必须与 `package.json` 的版本号一致；该版本已经在 npm 上时，工作流会直接跳过。
 
 ## License
 
