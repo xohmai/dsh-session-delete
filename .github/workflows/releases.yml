@@ -1,0 +1,38 @@
+# 让 GitHub Release 与 .github/release-notes/ 里的说明保持一致。
+#
+# 每个版本一个文件（vX.Y.Z.md）：文件头是元数据，正文是 Release 的内容。
+#   tag:   vX.Y.Z          必填，默认取文件名
+#   commit: <完整 sha>     可选：标签不存在时在这个提交上创建
+#   name:                  可选：Release 标题，默认即标签名
+#   draft: true|false      可选，默认 false：草稿只有维护者可见
+#
+# 说明文件推送到 main 后运行：缺的标签和 Release 会补上；已有的 Release 只在标题、正文
+# 或草稿状态与说明不一致时更新，其余不动。
+#
+# 新版本发版：改好版本号和 CHANGELOG，推送 vX.Y.Z 标签（触发发布到 npm），再加一份
+# .github/release-notes/vX.Y.Z.md 推到 main。需要触发发布的标签要用 git push 推送：
+# 这个工作流建出来的标签不会触发「打标签后发布」。
+name: Sync releases
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/release-notes/**'
+      - '.github/workflows/releases.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write # 创建标签和 Release
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Create or update releases from the notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/sync-releases.mjs

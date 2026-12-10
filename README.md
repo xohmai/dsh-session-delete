@@ -82,6 +82,8 @@ git tag vX.Y.Z && git push origin vX.Y.Z
 
 标签必须与 `package.json` 的版本号一致；该版本已经在 npm 上时，工作流会直接跳过。
 
+**GitHub Release**：每个版本的说明放在 `.github/release-notes/vX.Y.Z.md`，推送到 `main` 后由工作流自动创建或更新对应的 Release。文件格式写在 `.github/workflows/releases.yml` 的顶部注释里。
+
 ## License
 
 Apache-2.0
